@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Extractor/Extractor.csproj" Id="09716619-224d-4fec-90cc-ec1121a7ad16" />
+  <Project Path="FileReciver/FileReciver.csproj" Id="f6697ed3-b455-49a9-adee-04f7bfcfcb57" />
+  <Project Path="OneDriveBackup/OneDriveBackup.csproj" />
+</Solution>
