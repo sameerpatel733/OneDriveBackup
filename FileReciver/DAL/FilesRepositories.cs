@@ -21,13 +21,13 @@ namespace FileBackupClient.DAL
         }
 
         // save file to db
-        public int saveFiles(OneDriveFileInfo fi,int DirectoryId) 
+        public int saveFiles(OneDriveFileInfo fi, int DirectoryId, string userId)
         {
             using SqlConnection con = _connectionFactory.CreateConnection();
             using SqlCommand cmd = new SqlCommand("sp_FilesOperation", con);
             cmd.CommandType = CommandType.StoredProcedure;
             cmd.Parameters.AddWithValue("@Insert", 1);
-            cmd.Parameters.AddWithValue("@FileOriginalLoction", fi.DirectoryName);
+            cmd.Parameters.AddWithValue("@FileOriginalLoction", fi.Path);
             cmd.Parameters.AddWithValue("@FileOriginalName", Path.GetFileNameWithoutExtension(fi.Name));
             cmd.Parameters.AddWithValue("@FileOriginalExtension", fi.Extension);
             cmd.Parameters.AddWithValue("@FileCreatedDate", fi.CreationTime);
@@ -36,6 +36,7 @@ namespace FileBackupClient.DAL
             cmd.Parameters.AddWithValue("@FileSize", fi.Length);
             cmd.Parameters.AddWithValue("@DirectoryId", DirectoryId);
             cmd.Parameters.AddWithValue("@FilesUniqueId", fi.Id);
+            cmd.Parameters.AddWithValue("@userId", userId);
             SqlParameter outputId = new SqlParameter("@NewFileId", SqlDbType.Int)
             {
                 Direction = ParameterDirection.Output,
@@ -46,15 +47,15 @@ namespace FileBackupClient.DAL
             return Convert.ToInt32(outputId.Value);
         }
 
-
         // get directory pth by directory id
-        public string GetDirectoriesFullPath(int directoryId) 
+        public List<(int, string, string)> GetDirectoriesFullPath(string directoryId)
         {
+            List<(int, string, string)> result = new List<(int, string, string)>();
             using SqlConnection con = _connectionFactory.CreateConnection();
             using SqlCommand cmd = new SqlCommand("sp_FileBackup", con);
             cmd.CommandType = CommandType.StoredProcedure;
             cmd.Parameters.AddWithValue("@GetDirPath", 1);
-            cmd.Parameters.AddWithValue("@DirectoryId", directoryId);
+            cmd.Parameters.AddWithValue("@DirectoryUniqueId", directoryId);
             SqlParameter outputId = new SqlParameter("@NewDirectoryId", SqlDbType.Int)
             {
                 Direction = ParameterDirection.Output,
@@ -62,18 +63,18 @@ namespace FileBackupClient.DAL
             cmd.Parameters.Add(outputId);
             con.Open();
             using SqlDataReader reader = cmd.ExecuteReader();
-            if (reader.Read()) 
+            if (reader.Read())
             {
-                return reader.IsDBNull(0) ? null : reader.GetString(0);
+                result.Add((reader.GetInt32(0), reader.GetString(1), reader.GetString(2)));
             }
-            return null;
+            return result;
         }
 
         //update native location in db 
-        public void saveNativeLocation(int fileId,string NativeLoaction) 
+        public void saveNativeLocation(int fileId, string NativeLoaction)
         {
             using SqlConnection con = _connectionFactory.CreateConnection();
-            using SqlCommand cmd = new SqlCommand("sp_FilesOperation",con);
+            using SqlCommand cmd = new SqlCommand("sp_FilesOperation", con);
             cmd.CommandType = CommandType.StoredProcedure;
             cmd.Parameters.AddWithValue("StoreNativeLocation", 1);
             cmd.Parameters.AddWithValue("@FileId", fileId);
@@ -88,7 +89,7 @@ namespace FileBackupClient.DAL
         }
 
         // update file status
-        public void UpdateFileStatus(int fileId,int CopyStatus) 
+        public void UpdateFileStatus(int fileId, int CopyStatus)
         {
             using SqlConnection con = _connectionFactory.CreateConnection();
             using SqlCommand cmd = new SqlCommand("sp_FilesOperation", con);
@@ -150,6 +151,59 @@ namespace FileBackupClient.DAL
                 };
             }
             return null;
+        }
+
+        public string GetConfig(string userId, int configId)
+        {
+            using SqlConnection con = _connectionFactory.CreateConnection();
+            using SqlCommand cmd = new SqlCommand(@"
+                SELECT SearchText 
+                FROM SearchMaster 
+                WHERE UserId = @UserId AND ConfigId = @ConfigId", con);
+
+            cmd.Parameters.AddWithValue("@UserId", userId);
+            cmd.Parameters.AddWithValue("@ConfigId", configId);
+            con.Open();
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read())
+            {
+                throw new Exception("Config not found");
+            }
+            return reader.GetString(0);
+        }
+
+        public string GetDirectoryUniqueId(int directoryId, string userId)
+        {
+            using SqlConnection con = _connectionFactory.CreateConnection();
+            using SqlCommand cmd = new SqlCommand(@"
+                 SELECT DirectoryUniqueId 
+                 FROM Directories 
+                 WHERE DirectoryId = @DirId AND UserId = @UserId", con);
+
+            cmd.Parameters.AddWithValue("@DirId", directoryId);
+            cmd.Parameters.AddWithValue("@UserId", userId);
+            con.Open();
+            object result = cmd.ExecuteScalar();
+
+            if (result == null || result == DBNull.Value)
+                throw new Exception("Directory not found");
+            return result.ToString();
+        }
+
+        public string GetDirectoryName(int directoryId, string userId)
+        {
+            using SqlConnection con = _connectionFactory.CreateConnection();
+            using SqlCommand cmd = new SqlCommand(@"
+                    SELECT DirectoryName 
+                    FROM Directories 
+                    WHERE DirectoryId = @DirId AND UserId = @UserId", con);
+
+            cmd.Parameters.AddWithValue("@DirId", directoryId);
+            cmd.Parameters.AddWithValue("@UserId", userId);
+            con.Open();
+
+            object result = cmd.ExecuteScalar();
+            return result?.ToString() ?? string.Empty;
         }
     }
 }

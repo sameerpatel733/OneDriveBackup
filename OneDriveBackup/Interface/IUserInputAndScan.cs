@@ -6,7 +6,7 @@ namespace FileBackupServer.Interface
 {
     internal interface IUserInputAndScan
     {
-        Task workerDeclaration();
+        Task workerDeclaration(string configJson);
         void StartChildProcesses();
         void KillChildProcesses();
     }

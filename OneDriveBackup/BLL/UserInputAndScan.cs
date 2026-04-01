@@ -8,8 +8,7 @@ namespace FileBackupClient.BLL
     {
         private readonly List<Process> _workers = new();
 
-        public async Task workerDeclaration()
-        
+        public async Task workerDeclaration(string configJson)
         {
             try
             {
@@ -23,11 +22,16 @@ namespace FileBackupClient.BLL
                         {
                             FileName = exePath,
                             Arguments = $"worker {i}",
-                            UseShellExecute = false
+                            UseShellExecute = false,
+                            RedirectStandardInput = true
                         }
                     };
 
                     process.Start();
+
+                    await process.StandardInput.WriteAsync(configJson);
+                    process.StandardInput.Close();
+
                     _workers.Add(process);
 
                     Log.Information(
@@ -35,13 +39,7 @@ namespace FileBackupClient.BLL
                         i, process.Id);
                 }
 
-                // Wait for all workers to finish
-                foreach (var worker in _workers)
-                {
-                    await worker.WaitForExitAsync();
-                    Log.Information("Worker PID={PID} exited", worker.Id);
-                }
-
+                await Task.WhenAll(_workers.Select(w => w.WaitForExitAsync()));
                 Log.Information("All workers completed.");
             }
             catch (Exception ex)
@@ -50,7 +48,7 @@ namespace FileBackupClient.BLL
             }
         }
 
-        public  void StartChildProcesses()
+        public void StartChildProcesses()
         {
             Process.Start(new ProcessStartInfo
             {
@@ -58,6 +56,12 @@ namespace FileBackupClient.BLL
                 UseShellExecute = false
             });
 
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = @"C:\Users\HP\source\reposforWF\OneDriveBackup\Extractor\bin\Debug\net10.0\Extractor.exe",
+                UseShellExecute = false
+            });
+            Thread.Sleep(2000);
             Log.Information("Receiver started.");
         }
 
@@ -67,6 +71,14 @@ namespace FileBackupClient.BLL
             try
             {
                 foreach (var p in Process.GetProcessesByName("FileReciver"))
+                {
+                    try { p.Kill(true); } catch { }
+                }
+            }
+            catch { }
+            try
+            {
+                foreach (var p in Process.GetProcessesByName("Extractor"))
                 {
                     try { p.Kill(true); } catch { }
                 }

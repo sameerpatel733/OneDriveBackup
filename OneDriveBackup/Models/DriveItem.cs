@@ -26,10 +26,19 @@ namespace OneDriveBackup.Models
         [JsonPropertyName("folder")]
         public Folder folder { get; set; }
 
+        [JsonPropertyName("parentReference")]
+        public ParentReference ParentReference { get; set; }
+
         public string? Path { get; set; }
     }
     public class Folder
     {
         public int childCount { get; set; }
+    }
+
+    public class ParentReference
+    {
+        [JsonPropertyName("path")]
+        public string Path { get; set; }
     }
 }

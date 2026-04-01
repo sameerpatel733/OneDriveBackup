@@ -15,15 +15,24 @@ using Serilog;
 using static FileBackupServer.DAL.DbConnection;
 
 var services = new ServiceCollection();
-
-string connectionString = "Server=DESKTOP-18ECICS;Database=OneDriveBackup;Trusted_Connection=True;TrustServerCertificate=True;"; 
+Log.Logger = new LoggerConfiguration()
+               .MinimumLevel.Information()
+               .Enrich.WithProcessId()
+               .WriteTo.File(
+               path: @"C:\Users\HP\OneDrive\Desktop\FileBackupLogs\FileReciverReport-.txt",
+               rollingInterval: RollingInterval.Day,
+               retainedFileCountLimit: 7,
+               shared: true,
+               outputTemplate:
+               "{Timestamp:yyyy-MM-dd HH:mm:ss} [{Level}] [PID:{ProcessId}] {Message:lj}{NewLine}{Exception}").CreateLogger();
+string connectionString = "Server=DESKTOP-18ECICS;Database=OneDriveBackup;Trusted_Connection=True;TrustServerCertificate=True;";
 services.AddSingleton<IConnectionFactory>(_ => new ConnectionFactory { HostName = "localhost" });
 services.AddSingleton<IDbConnectionFactory>(_ => new SqlDbConnectionFactory(connectionString));
 services.AddTransient<IFilesRepositories, FilesRepositories>();
 services.AddTransient<ISaveFiletoBackup, SaveFiletoBackup>();
 services.AddTransient<IScanFiles, ScanFiles>();
 services.AddTransient<IReceiver, Receiver>();
-services.AddTransient<IhttpclientConnection,httpclientConnection>();
+services.AddTransient<IhttpclientConnection, httpclientConnection>();
 
 var provider = services.BuildServiceProvider();
 

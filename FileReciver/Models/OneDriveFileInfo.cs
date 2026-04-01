@@ -14,10 +14,12 @@ namespace OneDriveBackup.Models
         [JsonPropertyName("id")]
         public string Id { get; set; }               // maps to FileId in DB
 
+        public string Path { get; set; }           // maps to FileOriginalPath
+
         public string DirectoryName { get; set; }    // maps to FileOriginalLocation
 
         [JsonPropertyName("name")]
-        public string Name { get; set; }             // ✅ stored WITHOUT extension in DB
+        public string Name { get; set; }             //   stored WITHOUT extension in DB
 
         public string Extension { get; set; }        // maps to FileOriginalExtension
 
@@ -34,10 +36,19 @@ namespace OneDriveBackup.Models
 
         [JsonPropertyName("folder")]
         public Folder folder { get; set; }           // null if item is a file
+        [JsonPropertyName("parentReference")]
+        public ParentReference ParentReference { get; set; }
     }
 
     public class Folder
     {
         public int childCount { get; set; }
+    }
+
+    public class ParentReference
+    {
+        [JsonPropertyName("path")]
+        public string Path { get; set; }
+        public string Id { get; set; }
     }
 }

@@ -1,5 +1,7 @@
 <Solution>
   <Project Path="Extractor/Extractor.csproj" Id="09716619-224d-4fec-90cc-ec1121a7ad16" />
   <Project Path="FileReciver/FileReciver.csproj" Id="f6697ed3-b455-49a9-adee-04f7bfcfcb57" />
-  <Project Path="OneDriveBackup/OneDriveBackup.csproj" />
+  <Project Path="oneDriveAutoBackup/oneDriveAutoBackupService.csproj" Id="0057f80c-6428-4bb1-b22f-f45acf11d79f" />
+  <Project Path="OneDriveBackup/OneDriveBackupServer.csproj" />
+  <Project Path="OneDriveBackupUI/OneDriveBackupUI.csproj" Id="6522d6d3-6cb8-443f-9394-bfd4b99f43c9" />
 </Solution>

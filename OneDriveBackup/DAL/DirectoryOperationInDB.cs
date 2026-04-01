@@ -17,7 +17,32 @@ namespace FileBackupServer.DAL
         {
             _connectionFactory = connectionFactory;
         }
-        public int SaveDirectories(DriveItem di,int parentDirectoryId)
+
+        // DirectoryOperationInDB.cs
+        public void updatestatusofconfig(int id, int status)
+        {
+            using SqlConnection connection = _connectionFactory.CreateConnection();
+            SqlCommand cmd = new SqlCommand("UserInfoOperation", connection);
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.Parameters.AddWithValue("@UpdateStatus", 1);
+            cmd.Parameters.AddWithValue("@WatchStatus", status);
+            cmd.Parameters.AddWithValue("@Id", id);
+            connection.Open();
+            cmd.ExecuteNonQuery();
+        }
+        public void updateTimeofconfig(int id)
+        {
+            using SqlConnection connection = _connectionFactory.CreateConnection();
+            using SqlCommand cmd = new SqlCommand("UserInfoOperation", connection);
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.Parameters.AddWithValue("@UpdateProcessTime", 1);
+            cmd.Parameters.AddWithValue("@Id", id);
+            cmd.Parameters.AddWithValue("@startTime", DateTime.Now);
+            connection.Open();
+            cmd.ExecuteNonQuery();
+        }
+        
+        public int SaveDirectories(DriveItem di,int parentDirectoryId,string userId)
         {
             using SqlConnection con = _connectionFactory.CreateConnection();
             using SqlCommand cmd = new SqlCommand("sp_FileBackup", con);
@@ -30,6 +55,7 @@ namespace FileBackupServer.DAL
             cmd.Parameters.AddWithValue("DirectoryLastAccessDate", di.LastModifiedDateTime);
             cmd.Parameters.AddWithValue("ParentDirectoryId", parentDirectoryId);
             cmd.Parameters.AddWithValue("DirectoryUniqueId", di.Id);
+            cmd.Parameters.AddWithValue("UserId", userId);
             SqlParameter outputId = new SqlParameter("@NewDirectoryId", SqlDbType.Int)
             {
                 Direction = ParameterDirection.Output
@@ -40,7 +66,7 @@ namespace FileBackupServer.DAL
             return Convert.ToInt32(outputId.Value);
         }
 
-        public void UpdateDirectoryStatus(int directoryId, int directoryScanStatus)
+        public void UpdateDirectoryStatus(string directoryId, int directoryScanStatus)
         {
             using SqlConnection con = _connectionFactory.CreateConnection();
             using SqlCommand cmd = new SqlCommand("sp_FileBackup", con);
@@ -56,13 +82,14 @@ namespace FileBackupServer.DAL
             con.Open();
             cmd.ExecuteNonQuery();
         }
-        public List<(int directoryId,string path)> GetDirectoriesId()
+        public List<string> GetDirectoriesId(string UserId)
         {
-            var result = new List<(int directoryId, string path)>();
+            List<string> directoryIds = new List<string>();
             using SqlConnection con = _connectionFactory.CreateConnection();
             using SqlCommand cmd = new SqlCommand("sp_Filebackup", con);
             cmd.CommandType = CommandType.StoredProcedure;
             cmd.Parameters.AddWithValue("@GetAllDirectories", 1);
+            cmd.Parameters.AddWithValue("@UserId", UserId);
             SqlParameter outputId = new SqlParameter("@NewDirectoryId", SqlDbType.Int)
             {
                 Direction = ParameterDirection.Output
@@ -72,20 +99,19 @@ namespace FileBackupServer.DAL
             using SqlDataReader reader = cmd.ExecuteReader();
             while (reader.Read())
             {
-                int id = reader.GetInt32(0);
-                string path = reader.GetString(1);
-                result.Add((id,path));
+                directoryIds.Add(reader.GetString(0));
             }
-            return result;
+            return directoryIds;
         }
 
-        public List<int> GetBatchofFiles() 
+        public List<string> GetBatchofFiles(string userId) 
         {
-            List<int> GetBatchofFiles = new();
+            List<string> GetBatchofFiles = new();
             using SqlConnection con = _connectionFactory.CreateConnection();
             using SqlCommand cmd = new SqlCommand("sp_Filebackup", con);
             cmd.CommandType = CommandType.StoredProcedure;
             cmd.Parameters.AddWithValue("@SendBatch", 1);
+            cmd.Parameters.AddWithValue("@UserId", userId);
             SqlParameter outputId = new SqlParameter("@NewDirectoryId", SqlDbType.Int)
             {
                 Direction = ParameterDirection.Output
@@ -95,7 +121,7 @@ namespace FileBackupServer.DAL
             using SqlDataReader reader = cmd.ExecuteReader();
             while (reader.Read())
             {
-                GetBatchofFiles.Add(reader.GetInt32(0));
+                GetBatchofFiles.Add(reader.GetString(0));
             }
             return GetBatchofFiles;
         }
@@ -103,13 +129,20 @@ namespace FileBackupServer.DAL
         public bool DirectoryExists(string fullPath)
         {
             using SqlConnection con = _connectionFactory.CreateConnection();
-            using SqlCommand cmd = new SqlCommand(
-                @"SELECT 1  FROM Directories WHERE DirectoryFullPath = @Path", con);
-
-            cmd.Parameters.AddWithValue("@Path", fullPath);
-
+            using SqlCommand cmd = new SqlCommand("sp_Filebackup", con);
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.Parameters.AddWithValue("@ifDirectoryExists", 1);
+            cmd.Parameters.AddWithValue("@DirectoryUniqueId", fullPath);
+            SqlParameter outputId = new SqlParameter("@NewDirectoryId", SqlDbType.Int)
+            {
+                Direction = ParameterDirection.Output
+            };
+            cmd.Parameters.Add(outputId);
             con.Open();
-            return cmd.ExecuteScalar() != null;
+
+            int result = (int)cmd.ExecuteScalar();
+
+            return result == 1;
         }
         public void ResetStatusOfDirectory(string sourcePath)
         {
@@ -125,6 +158,29 @@ namespace FileBackupServer.DAL
             cmd.Parameters.Add(outputId);
             con.Open();
             cmd.ExecuteNonQuery();
+        }
+
+        public int ResetStuckDirectories()
+        {
+            using SqlConnection connection = _connectionFactory.CreateConnection();
+            connection.Open();
+            string query = "UPDATE Directories SET WatchStatus = 1 WHERE  WatchStatus= 2" ;
+            SqlCommand cmd1 = new SqlCommand(query, connection);
+            int rows1 = cmd1.ExecuteNonQuery();
+            string query1 = "UPDATE Directories SET DirectoryScanStatus = 1 WHERE  DirectoryScanStatus= 2";
+            SqlCommand cmd2 = new SqlCommand(query1, connection);
+            int rows2 = cmd2.ExecuteNonQuery();
+
+            return rows1 + rows2;
+        }
+
+        public int ResetStuckFiles()
+        {
+            using SqlConnection connection = _connectionFactory.CreateConnection();
+            connection.Open();
+            string query = "UPDATE Files SET CopyStatus = 1 WHERE CopyStatus = 2";
+            SqlCommand cmd = new SqlCommand(query, connection);
+            return cmd.ExecuteNonQuery();  
         }
     }
 }

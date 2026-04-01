@@ -6,7 +6,7 @@ namespace OneDriveBackup.Interface
 {
     internal interface IOperation
     {
-        Task Scanittative(string token);
-        Task StartBackupAsync(string token, string rootFolderPath);
+        /*Task Scanittative(string token);*/
+        Task StartBackupAsync(string token, string rootFolderPath, string userId);
     }
 }

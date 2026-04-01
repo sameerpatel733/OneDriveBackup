@@ -2,7 +2,9 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.Json;
 using FileBackupServer.Interface;
+using OneDriveBackup.Models;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using Serilog;
@@ -18,8 +20,14 @@ namespace FileBackupServer.BLL
             _repo = directoryOperationInDB;
         }
         int idleCounter = 0;
-        public async Task WorkerLoop(int workerId, CancellationToken token)
+        public async Task WorkerLoop(int workerId, string configjson ,CancellationToken token)
         {
+            var jsonOptions = new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            };
+            var configs = JsonSerializer.Deserialize<BackupConfig>(configjson,jsonOptions);
+            string UserId = configs.UserId;
             // RabbitMQ connection
             var factory = new ConnectionFactory
             {
@@ -48,18 +56,16 @@ namespace FileBackupServer.BLL
 
                 uint extractorQueueCount = extractorQueueInfo.MessageCount;
 
-                List<int> jobs = new List<int>();
+                List<string> jobs = new List<string>();
                 if (fileQueueCount == 0)
                 {
-                    jobs = _repo.GetBatchofFiles();        // files CopyStatus = 1
+                    jobs = _repo.GetBatchofFiles(UserId);        // files CopyStatus = 1
                 }
                 int dbCountOfFiles = jobs.Count;
 
-                var directoriesId = _repo.GetDirectoriesId(); 
+                var directoriesId = _repo.GetDirectoriesId(UserId); 
                 int dbCountOfDir = directoriesId.Count;
-
-                         
-
+                
                 //  EXIT CONDITION
                 if (fileQueueCount == 0 &&  dbCountOfFiles == 0 && dbCountOfDir == 0 && extractorQueueCount == 0)
                 {
@@ -71,7 +77,7 @@ namespace FileBackupServer.BLL
                     {
                         break;
                     }
-                }
+                }       
                 else
                 {
                     idleCounter = 0; // reset if work found
@@ -81,7 +87,13 @@ namespace FileBackupServer.BLL
                 {
                     foreach (var d in directoriesId)
                     {
-                        var body = Encoding.UTF8.GetBytes(d.ToString());
+                        var message = new QueueMessage
+                        {
+                            payLoad = d.ToString(),
+                            configJson = configjson
+                        };
+
+                        var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
 
                         await channel.BasicPublishAsync(
                             exchange: "",
@@ -97,7 +109,12 @@ namespace FileBackupServer.BLL
                 {
                     foreach (var job in jobs)
                     {
-                        var body = Encoding.UTF8.GetBytes(job.ToString());
+                        var message = new QueueMessage
+                        {
+                            payLoad = job.ToString(),
+                            configJson = configjson
+                        };
+                        var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
 
                         await channel.BasicPublishAsync(
                             exchange: "",
@@ -107,7 +124,11 @@ namespace FileBackupServer.BLL
                         Log.Information("Sent Directory Id {Id} to FileReciver | WorkerId={WorkerId}", job, workerId);
                     }
                 }
-                await Task.Delay(TimeSpan.FromSeconds(10), token);
+                bool hadWork = dbCountOfDir > 0 || dbCountOfFiles > 0
+                || fileQueueCount > 0 || extractorQueueCount > 0;
+
+                if (!hadWork)
+                    await Task.Delay(TimeSpan.FromSeconds(15), token);
             }
         }
     }

@@ -5,14 +5,17 @@ using OneDriveBackup.Models;
 
 namespace FileBackupServer.Interface
 {
-    internal interface IDirectoryOperationInDB
+    public interface IDirectoryOperationInDB
     {
-        int SaveDirectories(DriveItem di, int parentDirectoryId);
-        void UpdateDirectoryStatus(int directoryId, int directoryScanStatus);
-        List<(int directoryId, string path)> GetDirectoriesId();
-        /*List<string> GetDirectoriesId();*/
-        List<int> GetBatchofFiles();
+        void updatestatusofconfig(int id, int status);
+        void updateTimeofconfig(int id);
+        List<string> GetDirectoriesId(string UserId);
+        int SaveDirectories(DriveItem di, int parentDirectoryId, string userId);
+        void UpdateDirectoryStatus(string directoryId, int directoryScanStatus);
+        List<string> GetBatchofFiles(string userId);
         bool DirectoryExists(string fullPath);
-        void ResetStatusOfDirectory(string sourcePath);  
+        void ResetStatusOfDirectory(string sourcePath);
+        int  ResetStuckDirectories();
+        int ResetStuckFiles();
     }
 }

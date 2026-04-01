@@ -1,10 +1,12 @@
 ﻿using System.Text;
+using System.Text.Json;
 using Extractor.DAL;
 using FileBackupServer.BLL;
 using FileBackupServer.Interface;
 using Microsoft.Extensions.DependencyInjection;
 using OneDriveBackup.BLL;
 using OneDriveBackup.Interface;
+using OneDriveBackup.Models;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using Serilog;
@@ -18,7 +20,7 @@ internal class Program
             .MinimumLevel.Information()
             .Enrich.FromLogContext()
             .WriteTo.File(
-                @"C:\Users\HP\OneDrive\Desktop\FileBackupLogs\ExtractorAuditReport-.txt",
+                @"C:\Users\HP\OneDrive\Desktop\FileBackupLogs\ExtractorReport-.txt",
                 rollingInterval: RollingInterval.Day,
                 retainedFileCountLimit: 7,
                 shared: true,
@@ -30,7 +32,7 @@ internal class Program
 
 
         string connectionString =
-            "Server=DESKTOP-18ECICS;Database=FileBackup;Trusted_Connection=True;TrustServerCertificate=True;";
+            "Server=DESKTOP-18ECICS;Database=OneDriveBackup;Trusted_Connection=True;TrustServerCertificate=True;";
         services.AddSingleton<IDbConnectionFactory>(_ =>
             new SqlDbConnectionFactory(connectionString));
         services.AddTransient<IDirectoriesRepository, DirectoriesRepository>();
@@ -39,6 +41,7 @@ internal class Program
 
         var serviceProvider = services.BuildServiceProvider();
         var scanner = serviceProvider.GetRequiredService<IScanDirectories>();
+        var httpconnection = serviceProvider.GetRequiredService<IhttpclientConnection>();
 
 
         var factory = new ConnectionFactory()
@@ -57,19 +60,34 @@ internal class Program
             arguments: null);
 
         var consumer = new AsyncEventingBasicConsumer(channel);
-
+        var jsonOptions = new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        };
         consumer.ReceivedAsync += async (model, ea) =>
         {
-            var body = ea.Body.ToArray();
-            int directoryId = int.Parse(Encoding.UTF8.GetString(body));
+            try
+            {
+                var body = ea.Body.ToArray();
+                var rawmessage = Encoding.UTF8.GetString(body);
+                var queueMessage = JsonSerializer.Deserialize<QueueMessage>(rawmessage, jsonOptions);
+                string directoryId = queueMessage.payLoad;
+                Log.Information("[EXTRACTOR] DirectoryId={Id}", directoryId);
 
-
-            await scanner.ScanDirectoryById(directoryId);
-            await channel.BasicAckAsync(ea.DeliveryTag, false);
-
+                var config = JsonSerializer.Deserialize<BackupConfig>(queueMessage.configJson, jsonOptions);
+                string token = config.Accesstoken;
+                await scanner.ScanDirectoryById(directoryId, token, config.UserId, Convert.ToInt32(config.ConfigId));
+                await channel.BasicAckAsync(ea.DeliveryTag, false);
+            }
+            catch (Exception ex)
+            {        
+                Log.Error(ex, "[EXTRACTOR] Fatal error processing message");
+                await channel.BasicNackAsync(ea.DeliveryTag, false, requeue: false);
+            }
         };
         await channel.BasicQosAsync(0, 1, false);
         await channel.BasicConsumeAsync(queue: "Extractor", autoAck: false, consumer: consumer);
+        await Task.Delay(Timeout.Infinite);
     }
 }
 

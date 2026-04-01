@@ -6,6 +6,6 @@ namespace FileBackupServer.Interface
 {
     internal interface IWorker
     {
-        Task WorkerLoop(int workerId, CancellationToken token);
+        Task WorkerLoop(int workerId, string configjson, CancellationToken token);
     }
 }
