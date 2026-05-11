@@ -29,6 +29,11 @@ namespace FileBackupClient.BLL
             _connection = connection;
         }
 
+        /// <summary>
+        /// Scans files in the specified OneDrive directory, applies configured filters, and processes each file for
+        /// backup and metadata storage.
+        /// </summary>
+        /// <returns>A task that represents the asynchronous scan operation.</returns>
         public async Task ScanFilesByDirectoryId(string folderPath, int parentDirectoryId, string userId, string token, int configId)
         {
             //   Load filter config
@@ -53,21 +58,7 @@ namespace FileBackupClient.BLL
 
             Log.Information("[FILERECEIVER] Folder scope path | FolderGraphPath={Path}", folderGraphPath);
 
-            //   Build URL based on whether search text exists
-            string url;
-            if (!string.IsNullOrWhiteSpace(filters?.SearchText))
-            {
-                string encodedSearch = Uri.EscapeDataString(filters.SearchText);
-                url = $"https://graph.microsoft.com/v1.0/drives/{driveId}/items/{DirectoryId}/search(q='{encodedSearch}')";
-                Log.Information("[FILERECEIVER] Using filtered search | SearchText={Text}", filters.SearchText);
-            }
-            else
-            {
-                url = $"https://graph.microsoft.com/v1.0/drives/{driveId}/items/{DirectoryId}/children";
-                Log.Information("[FILERECEIVER] No filter — normal scan");
-            }
-
-            var driveItem = await _connection.GetResultAsync<OneDriveItemResponse>(url, token);
+            var driveItem = await _connection.GetDriveItemsAsync<OneDriveItemResponse>(driveId, DirectoryId, filters?.SearchText, token);
 
             foreach (var item in driveItem.value)
             {
@@ -125,10 +116,6 @@ namespace FileBackupClient.BLL
 
                 try
                 {
-                    string id = item.Id;
-                    string extension = Path.GetExtension(name);
-                    string nameWithoutExt = Path.GetFileNameWithoutExtension(name);
-
                     //   Build clean file location path
                     string graphPath = item.ParentReference?.Path;
                     string cleanPath = graphPath?
@@ -137,17 +124,12 @@ namespace FileBackupClient.BLL
                     string fileLocation = string.IsNullOrWhiteSpace(cleanPath)
                         ? "/" : cleanPath + "/";
 
-                    //   Safe dates — sanitized early AND again here as last-resort guard
-                    DateTime createdDate = SafeSqlDate(item.CreationTime);
-                    DateTime modifiedDate = SafeSqlDate(item.LastWriteTime);
-                    long fileSize = item.Length;
-
                     //   Check if file already exists and is unchanged
-                    var existingFile = _filesRepositories.GetFile(parentDirectoryId, nameWithoutExt);
+                    var existingFile = _filesRepositories.GetFile(parentDirectoryId, Path.GetFileNameWithoutExtension(name));
                     if (existingFile != null)
                     {
-                        bool isChanged = modifiedDate.AddSeconds(-1) > existingFile.FileModifiededDate
-                                      || fileSize != existingFile.FileSize;
+                        bool isChanged = SafeSqlDate(item.LastWriteTime).AddSeconds(-1) > existingFile.FileModifiededDate
+                                      || item.Length != existingFile.FileSize;
 
                         if (!isChanged)
                         {
@@ -162,24 +144,25 @@ namespace FileBackupClient.BLL
                     newFileId = _filesRepositories.saveFiles(
                         new OneDriveFileInfo
                         {
-                            Id = id,
+                            Id = item.Id,
                             Path = fileLocation,
                             DirectoryName = fileLocation,
-                            Name = nameWithoutExt,
-                            Extension = extension,
-                            CreationTime = createdDate,
-                            LastWriteTime = modifiedDate,
-                            LastAccessTime = modifiedDate,   // fallback — OneDrive doesn't expose LastAccessTime
-                            Length = fileSize
+                            Name = Path.GetFileNameWithoutExtension(name),
+                            Extension = Path.GetExtension(name),
+                            CreationTime = SafeSqlDate(item.CreationTime),
+                            LastWriteTime = SafeSqlDate(item.LastWriteTime),
+                            LastAccessTime = SafeSqlDate(item.LastWriteTime),   
+                            Length = item.Length
                         },
                         parentDirectoryId,
-                        userId
+                        userId,
+                        configId
                     );
 
                     Log.Information("[FILERECEIVER] File saved | FileId={FileId} | Name={Name}", newFileId, name);
 
                     //   Download file content from OneDrive
-                    string downloadUrl = $"https://graph.microsoft.com/v1.0/me/drive/items/{id}/content";
+                    string downloadUrl = $"https://graph.microsoft.com/v1.0/me/drive/items/{item.Id}/content";
 
                     using var requestMessage = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
                     requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -212,7 +195,10 @@ namespace FileBackupClient.BLL
             }
         }
 
-        //   Prevents SqlDateTime overflow — SQL Server minimum is 1753-01-01
+        /// <summary>
+        /// Ensures that the specified date is valid for use with SQL Server datetime columns.
+        /// </summary>
+        /// <returns>A DateTime value that is no earlier than January 1, 1753.</returns>
         private DateTime SafeSqlDate(DateTime date)
         {
             return date < new DateTime(1753, 1, 1)

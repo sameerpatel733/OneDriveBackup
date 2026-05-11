@@ -4,7 +4,6 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
-using FileBackupServer.DAL;
 using FileBackupServer.Interface;
 using OneDriveBackup.Interface;
 using OneDriveBackup.Models;
@@ -24,12 +23,23 @@ namespace FileBackupServer.BLL
             _connection = connection;
         }
 
+        /// <summary>
+        /// Scans the specified directory by its unique identifier, applying configured filters and updating directory
+        /// status and entries in the database as appropriate.
+        /// </summary>
+        /// <returns>A task that represents the asynchronous scan operation.</returns>
         public async Task ScanDirectoryById(string directoryId, string token, string UserId, int configId)
         {
+            //  Get config data from DB using configId and UserId
             var configData = _drepo.GetConfigWithSearchId(UserId, configId);
+
+            // Deserialize the ConfigJson to get filter options
             int searchId = configData.SearchId;
+
+            //  Get the details about filter options from the deserialized object
             var filters = JsonSerializer.Deserialize<FilterOptions>(configData.ConfigJson);
 
+            // Get the directory unique id, path ,user id  details from DB using directoryId
             var dir = _drepo.GetDirectoryUniqueIdByPath(directoryId);
 
             if (dir == null || dir.Count == 0)
@@ -45,6 +55,7 @@ namespace FileBackupServer.BLL
             try
             {
                 Log.Information("[RECEIVER] Processing started | DirectoryId={Id} Path={Path}", dirid, path);
+                // Update the status of directory in DB to "In Progress" (status code 2)
                 _drepo.UpdateDirectoryStatus(dirid, 2);
 
                 //  CONDITION BASED LOGIC
@@ -55,6 +66,7 @@ namespace FileBackupServer.BLL
                         // CASE 1: SearchText exists
                         Log.Information("[SCAN] Search mode | SearchText={Text}", filters.SearchText);
 
+                        // here we add a new entry in DB with searchId and SearchText, so that we can track the search operation and its result
                         _drepo.SaveDirectories(
                             new DriveItem
                             {
@@ -63,7 +75,7 @@ namespace FileBackupServer.BLL
                                 Path = "Search Term ",               
                                 CreatedDateTime = DateTime.Now,
                                 LastModifiedDateTime = DateTime.Now
-                            }, dirid, userId);
+                            }, dirid, userId,configId);
 
                         _drepo.UpdateDirectoryStatusForSearch(searchId.ToString(), 5);
                         Log.Information("[SCAN] Saved search entry | SearchId={Id} | Path={Path}",
@@ -80,18 +92,19 @@ namespace FileBackupServer.BLL
                 {
                     //  CASE 2: No SearchText → normal flow
                     string driveId = directoryId.Split('!')[0];
-                    string url = $"https://graph.microsoft.com/v1.0/drives/{driveId}/items/{directoryId}/children";
-
                     Log.Information("[SCAN] No search text — listing all children");
 
-                    var result = await _connection.GetResultAsync<DriveItemResponse>(url, token);
+                    // here we call the API to get the list of children of given directory, and then save the sub directories in DB
+                    var result = await _connection.GetDriveItemChildrenAsync<DriveItemResponse>(driveId, directoryId, token);
 
                     foreach (var item in result.value)
                     {
                         if (item.folder != null)
                         {
+                            // create full path of sub directory by combining parent directory path and sub directory name, and then save the sub directory details in DB
                             string fullPaths = item.ParentReference.Path + "/" + item.Name;
 
+                            // here we add a new entry in DB with sub directory details, so that we can track the sub directories of given directory
                             _drepo.SaveDirectories(
                                 new DriveItem
                                 {
@@ -100,7 +113,7 @@ namespace FileBackupServer.BLL
                                     Path = fullPaths,
                                     CreatedDateTime = item.CreatedDateTime,
                                     LastModifiedDateTime = item.LastModifiedDateTime
-                                }, dirid, userId);
+                                }, dirid, userId,configId);
                         }
                     }
                 }

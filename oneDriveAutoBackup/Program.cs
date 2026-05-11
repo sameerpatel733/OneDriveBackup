@@ -1,23 +1,24 @@
 using oneDriveAutoBackup;
+using oneDriveAutoBackupService.BLL;
+using oneDriveAutoBackupService.DAL;
+using oneDriveAutoBackupService.Interface;
 using Serilog;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddWindowsService(options =>
-{
-    options.ServiceName = "OneDriveBackupWorker";
-});
-Log.Logger = new LoggerConfiguration()
-              .MinimumLevel.Information()
-              .WriteTo.File(
-              path: @"C:\Users\HP\OneDrive\Desktop\FileBackupLogs\WorkerServiceReport-.txt",
-              rollingInterval: RollingInterval.Day,
-              retainedFileCountLimit: 7,
-              shared: true,
-              outputTemplate:
-              "{Timestamp:yyyy-MM-dd HH:mm:ss} [{Level}] [PID:{ProcessId}] {Message:lj}{NewLine}{Exception}").CreateLogger();
-builder.Services.AddHostedService<Worker>();
-builder.Services.AddSingleton<RunConsoleApp>();
 
+// Logger Configuration
+Log.Logger = new LoggerConfiguration()
+    .MinimumLevel.Information()
+    .WriteTo.File(@"C:\Logs\BackupWorker-.txt", rollingInterval: RollingInterval.Day)
+    .CreateLogger();
+
+builder.Services.AddWindowsService(options => { options.ServiceName = "OneDriveBackupWorker"; });
+
+// Dependency Injection
+builder.Services.AddSingleton<IDbOperation, DBOperation>();
+builder.Services.AddSingleton<IBackupRunner, BackupRunner>();
+builder.Services.AddSingleton<IRabbitMqListener, RabbitMqListener>();
+builder.Services.AddHostedService<Worker>();
 
 var host = builder.Build();
 host.Run();

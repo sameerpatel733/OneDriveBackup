@@ -1,11 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Text;
+using OneDriveBackup.Models;
 
 namespace FileBackupServer.Interface
 {
-    internal interface IWorker
+    public interface IWorker
     {
-        Task WorkerLoop(int workerId, string configjson, CancellationToken token);
+        Task WorkerLoop(int workerId, BackupConfig config, CancellationToken token);
     }
 }

@@ -6,7 +6,7 @@ namespace OneDriveBackup.Models
 {
     public class BackupConfig
     {
-        public string UserId { get; set; }
+        public string? UserId { get; set; }
         public int ConfigId { get; set; }
         public string ClientId { get; set; }
         public string Accesstoken { get; set; }

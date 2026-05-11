@@ -1,4 +1,4 @@
-﻿using System;
+﻿wusing System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.IO;
@@ -28,36 +28,33 @@ namespace OneDriveBackup.BLL
             _connection = connection;
         }
 
-        // this for entry of main root folder
-        public async Task StartBackupAsync(string token, string uniquedirectoryid,string userId)
+        /// <summary>
+        ///  this for entry of main root folder
+        /// </summary>
+        /// <exception cref="Exception"></exception>
+        public async Task StartBackupAsync(string token, string uniquedirectoryid,string userId,int dataSetId)
         {
-            string url = $"https://graph.microsoft.com/v1.0/users/{userId}/drive/items/{uniquedirectoryid}";
-            var driveItem = await _connection.GetResultAsync<DriveItem>(url, token);
-            
+            // Get root metadata from Graph API
+            var driveItem = await _connection.GetUserDriveItemAsync<DriveItem>(userId, uniquedirectoryid, token);
+
             if (driveItem == null)
             {
-                Log.Error("Failed to get root metadata");
-                throw new Exception("Graph API call failed");
+                Log.Error("Failed to get root metadata for directory: {DirectoryId}", uniquedirectoryid);
+                throw new Exception("Graph API returned null.");
             }
-
-            Log.Information("Graph Id = {Id}", driveItem.Id);
-            string rootId = driveItem.Id;
-            string rootName = driveItem.Name;
-            DateTime createdDate = driveItem.CreatedDateTime;
-            DateTime modifiedDate = driveItem.LastModifiedDateTime;
-            string path = driveItem.ParentReference.Path + "/" + driveItem.Name; 
+ 
             // Save root with REAL metadata
             int rootDirectoryId =
                 _directoryOperationInDB.SaveDirectories(
                     new DriveItem
                     {
-                        Path = path,
-                        Id = rootId,
-                        Name = rootName,
-                        CreatedDateTime = createdDate,
-                        LastModifiedDateTime = modifiedDate
+                        Path = driveItem.ParentReference.Path + "/" + driveItem.Name,
+                        Id = driveItem.Id,
+                        Name = driveItem.Name,
+                        CreatedDateTime = driveItem.CreatedDateTime,
+                        LastModifiedDateTime = driveItem.LastModifiedDateTime
                     },
-                    0,userId);
+                    0,userId,dataSetId);
 
             Log.Information("==================================================");
             Log.Information("[SERVER ] Backup started | Root={Root}", uniquedirectoryid);

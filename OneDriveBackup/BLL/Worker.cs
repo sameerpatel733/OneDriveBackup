@@ -14,20 +14,20 @@ namespace FileBackupServer.BLL
     internal class Worker : IWorker
     {
         private readonly IDirectoryOperationInDB _repo;
-        
+
         public Worker(IDirectoryOperationInDB directoryOperationInDB)
         {
             _repo = directoryOperationInDB;
         }
         int idleCounter = 0;
-        public async Task WorkerLoop(int workerId, string configjson ,CancellationToken token)
+
+        /// <summary>
+        /// Worker loop that continuously checks for new jobs and sends them to the appropriate queues
+        /// </summary>
+        public async Task WorkerLoop(int workerId, BackupConfig config ,CancellationToken token)
         {
-            var jsonOptions = new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            };
-            var configs = JsonSerializer.Deserialize<BackupConfig>(configjson,jsonOptions);
-            string UserId = configs.UserId;
+            string configJsonString = JsonSerializer.Serialize(config);
+         
             // RabbitMQ connection
             var factory = new ConnectionFactory
             {
@@ -35,6 +35,9 @@ namespace FileBackupServer.BLL
             };
             await using var connection = await factory.CreateConnectionAsync();
             await using var channel = await connection.CreateChannelAsync();
+
+           /* await channel.QueueDeleteAsync("FileReciver");
+            await channel.QueueDeleteAsync("Extractor");*/
 
 
             while (!token.IsCancellationRequested)
@@ -46,28 +49,22 @@ namespace FileBackupServer.BLL
                     exclusive: false,
                     autoDelete: false);
 
-                uint fileQueueCount = fileQueueInfo.MessageCount;
-
                 var extractorQueueInfo = await channel.QueueDeclareAsync(
                     queue: "Extractor",
                     durable: true,
                     exclusive: false,
                     autoDelete: false);
 
-                uint extractorQueueCount = extractorQueueInfo.MessageCount;
-
                 List<string> jobs = new List<string>();
-                if (fileQueueCount == 0)
+                if (fileQueueInfo.MessageCount == 0)
                 {
-                    jobs = _repo.GetBatchofFiles(UserId);        // files CopyStatus = 1
+                    jobs = _repo.GetBatchofFiles(config.ConfigId);        // files CopyStatus = 1
                 }
-                int dbCountOfFiles = jobs.Count;
 
-                var directoriesId = _repo.GetDirectoriesId(UserId); 
-                int dbCountOfDir = directoriesId.Count;
+                var directoriesId = _repo.GetDirectoriesId(config.ConfigId); 
                 
                 //  EXIT CONDITION
-                if (fileQueueCount == 0 &&  dbCountOfFiles == 0 && dbCountOfDir == 0 && extractorQueueCount == 0)
+                if (fileQueueInfo.MessageCount == 0 && jobs.Count == 0 && directoriesId.Count == 0 && extractorQueueInfo.MessageCount == 0)
                 {
                     idleCounter++;
 
@@ -83,14 +80,14 @@ namespace FileBackupServer.BLL
                     idleCounter = 0; // reset if work found
                 }
 
-                if (dbCountOfDir > 0)
+                if (directoriesId.Count > 0)
                 {
                     foreach (var d in directoriesId)
                     {
                         var message = new QueueMessage
                         {
                             payLoad = d.ToString(),
-                            configJson = configjson
+                            configJson = configJsonString
                         };
 
                         var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
@@ -105,14 +102,14 @@ namespace FileBackupServer.BLL
                 }
 
                 // SEND FILES TO FILERECIVER
-                if (dbCountOfFiles > 0)
+                if (jobs.Count > 0)
                 {
                     foreach (var job in jobs)
                     {
                         var message = new QueueMessage
                         {
                             payLoad = job.ToString(),
-                            configJson = configjson
+                            configJson = configJsonString
                         };
                         var body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
 
@@ -124,8 +121,8 @@ namespace FileBackupServer.BLL
                         Log.Information("Sent Directory Id {Id} to FileReciver | WorkerId={WorkerId}", job, workerId);
                     }
                 }
-                bool hadWork = dbCountOfDir > 0 || dbCountOfFiles > 0
-                || fileQueueCount > 0 || extractorQueueCount > 0;
+                bool hadWork = directoriesId.Count > 0 || jobs.Count > 0
+                || fileQueueInfo.MessageCount > 0 || extractorQueueInfo.MessageCount > 0;
 
                 if (!hadWork)
                     await Task.Delay(TimeSpan.FromSeconds(15), token);
@@ -133,3 +130,4 @@ namespace FileBackupServer.BLL
         }
     }
 } 
+

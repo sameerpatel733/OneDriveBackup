@@ -6,6 +6,6 @@ namespace FileBackupClient.Interface
 {
     interface IReceiver
     {
-        Task receiver();
+        Task StartConsumingAsync();
     }
 }

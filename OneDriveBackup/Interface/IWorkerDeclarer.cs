@@ -4,9 +4,9 @@ using System.Text;
 
 namespace FileBackupServer.Interface
 {
-    internal interface IUserInputAndScan
+    public interface IWorkerDeclarer
     {
-        Task workerDeclaration(string configJson);
+        Task workerDeclaration(int configId);
         void StartChildProcesses();
         void KillChildProcesses();
     }

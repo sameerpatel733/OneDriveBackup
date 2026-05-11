@@ -1,148 +1,142 @@
 using System.Diagnostics;
-using oneDriveAutoBackupService;
+using oneDriveAutoBackupService.Interface;
 using Serilog;
+using System.Collections.Concurrent;
 
 namespace oneDriveAutoBackup
 {
-    public class Worker(
-        ILogger<Worker> logger,
-        RunConsoleApp runner,
-        IHostApplicationLifetime lifetime) : BackgroundService
+    public class Worker : BackgroundService
     {
-        private readonly Dictionary<int, Process> _activeProcesses = new();
-        private readonly object _lock = new();
-        private bool _triggerNow = false;
-        private string _pendingUserId = null;
+        private readonly IDbOperation _db;
+        private readonly ILogger<Worker> _logger;
+        private readonly IBackupRunner _runner;
+        private readonly IRabbitMqListener _rabbitListener;
+        private readonly IHostApplicationLifetime _lifetime;
+
+        private readonly Dictionary<int, List<Process>> _activeProcesses = new();
+        private readonly object _processLock = new();
+        private readonly SemaphoreSlim _signal = new(0);
+        private readonly ConcurrentQueue<string> _pendingUserIds = new();
+
+        private const int MaxConcurrentServers = 3;
+
+        public Worker(
+            IDbOperation db,
+            ILogger<Worker> logger,
+            IBackupRunner runner,
+            IRabbitMqListener rabbitListener,
+            IHostApplicationLifetime lifetime)
+        {
+            _db = db;
+            _logger = logger;
+            _runner = runner;
+            _rabbitListener = rabbitListener;
+            _lifetime = lifetime;
+        }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            lifetime.ApplicationStopping.Register(KillAllProcesses);
+            _lifetime.ApplicationStopping.Register(KillAllProcesses);
 
-            // Start RabbitMQ listener
-            var rabbitMq = new RabbitMqConnection(onMessageReceived: (userId) =>
+            _ = Task.Run(() => _rabbitListener.StartListeningAsync(userId =>
             {
-                Log.Information("RabbitMQ trigger received for UserId={userId}", userId);
-                _pendingUserId = userId;
-                _triggerNow = true;
-            });
-
-            _ = Task.Run(() => rabbitMq.StartListeningAsync(stoppingToken), stoppingToken);
+                _pendingUserIds.Enqueue(userId);
+                _signal.Release();
+            }, stoppingToken), stoppingToken);
 
             while (!stoppingToken.IsCancellationRequested)
             {
-                logger.LogInformation("Worker tick at {time}", DateTimeOffset.Now);
+                _logger.LogInformation("Worker tick at {time}", DateTimeOffset.Now);
 
                 try
                 {
                     ProcessStuckConfigs();
-                    StartPendingConfigs();
+
+                    if (_pendingUserIds.TryDequeue(out var userId))
+                        StartPendingConfigs(userId);
+                    else
+                        StartPendingConfigs();
                 }
                 catch (Exception ex)
                 {
-                    Log.Error(ex, "Worker tick failed");
+                    Log.Error(ex, "Error during worker tick");
                 }
 
-                // If RabbitMQ triggered, run again immediately
-                //    Otherwise wait 150 seconds
-                if (_triggerNow)
-                {
-                    _triggerNow = false;
-                    Log.Information("Immediate trigger for UserId={userId}", _pendingUserId);
-                    StartPendingConfigs(_pendingUserId); // pass userId
-                    _pendingUserId = null;
-                    continue;
-                }
-
-                await Task.Delay(150_000, stoppingToken);
+                await _signal.WaitAsync(TimeSpan.FromSeconds(150), stoppingToken);
             }
         }
 
         private void ProcessStuckConfigs()
         {
-            var stuckConfigs = DbConnection.getStuckConfig();
-            if (stuckConfigs == null || stuckConfigs.Count == 0) return;
+            var stuckConfigs = _db.getStuckConfig();
+            if (stuckConfigs == null) return;
 
             foreach (var stuck in stuckConfigs)
             {
-                if ((DateTime.Now - stuck.processTime).TotalMinutes <= 8) continue;
+                if ((DateTime.UtcNow - stuck.processTime).TotalMinutes <= 8) continue;
 
-                Log.Warning("Config stuck >8 min, resetting | ConfigId={id}", stuck.id);
-
-                lock (_lock)
+                lock (_processLock)
                 {
-                    if (_activeProcesses.TryGetValue(stuck.id, out var proc) && !proc.HasExited)
+                    if (_activeProcesses.TryGetValue(stuck.id, out var procs))
                     {
-                        proc.Kill(entireProcessTree: true);
-                        proc.WaitForExit(3000);
-                        Log.Information("Killed stuck process | ConfigId={id} | PID={pid}",
-                            stuck.id, proc.Id);
+                        foreach (var proc in procs.Where(p => !p.HasExited))
+                        {
+                            proc.Kill(true);
+                            Log.Warning("Killed stuck server for ConfigId={Id}", stuck.id);
+                        }
+                        _activeProcesses.Remove(stuck.id);
                     }
-                    _activeProcesses.Remove(stuck.id);
                 }
-
-                DbConnection.ResetStuckConfig(stuck.id);
+                _db.ResetStuckConfig(stuck.id);
             }
         }
 
-        private void StartPendingConfigs(string userid = null)
+        private void StartPendingConfigs(string? userId = null)
         {
-            if (userid != null)
-                Log.Information("Starting configs for UserId={userId}", userid);
-            else
-                Log.Information("Starting all pending configs (scheduled tick)");
+            var configs = _db.getConfig(userId);
 
-            var configs = DbConnection.getConfig(userid); // ALL WatchStatus=1 rows
-            if (configs.Count == 0)
+            foreach (var (id, json, uid) in configs)
             {
-                Log.Warning("No pending configs found");
-                return;
-            }
-
-            Log.Information("Found {count} pending config(s)", configs.Count);
-
-            foreach (var (id, json,userId) in configs)
-            {
-                lock (_lock)
+                lock (_processLock)
                 {
-                    if (_activeProcesses.TryGetValue(id, out var existing) && !existing.HasExited)
-                    {
-                        Log.Warning("Config already running, skipping | ConfigId={id} | PID={pid}",
-                            id, existing.Id);
+                    // Skip if this config already has a running server
+                    if (_activeProcesses.TryGetValue(id, out var existing) &&
+                        existing.Any(p => !p.HasExited))
                         continue;
+
+                    // Stop if max concurrent server limit reached
+                    int runningCount = _activeProcesses.Values
+                        .Count(procs => procs.Any(p => !p.HasExited));
+
+                    if (runningCount >= MaxConcurrentServers)
+                    {
+                        Log.Information("Max server limit ({Max}) reached. ConfigId={Id} will wait.", MaxConcurrentServers, id);
+                        break;
                     }
+
                     _activeProcesses.Remove(id);
                 }
 
-                var process = runner.RunForConfig(id, json,userId);
-                if (process != null)
+                var procs = _runner.RunForConfig(id, json, uid);
+                if (procs.Count > 0)
                 {
-                    lock (_lock)
-                    {
-                        _activeProcesses[id] = process;
-                    }
-                    Log.Information("Started backup | ConfigId={id} | PID={pid}",
-                        id, process.Id);
+                    lock (_processLock) { _activeProcesses[id] = procs; }
+                    Log.Information("Started server for ConfigId={Id}", id);
                 }
             }
         }
 
         private void KillAllProcesses()
         {
-            Log.Information("Shutting down — killing all backup processes...");
-            lock (_lock)
+            Log.Information("Shutting down: Killing all active servers...");
+            lock (_processLock)
             {
-                foreach (var (id, proc) in _activeProcesses)
-                {
-                    if (!proc.HasExited)
-                    {
-                        Log.Information("Killing | ConfigId={id} | PID={pid}", id, proc.Id);
-                        proc.Kill(entireProcessTree: true);
-                        proc.WaitForExit(3000);
-                    }
-                }
+                foreach (var procList in _activeProcesses.Values)
+                    foreach (var proc in procList.Where(p => !p.HasExited))
+                        proc.Kill(true);
+
                 _activeProcesses.Clear();
             }
-            Log.CloseAndFlush();
         }
     }
 }

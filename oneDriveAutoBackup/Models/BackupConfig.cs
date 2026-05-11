@@ -2,7 +2,7 @@
 using System.Collections.Generic;
 using System.Text;
 
-namespace OneDriveBackup.Models
+namespace oneDriveAutoBackupService.Models
 {
     public class BackupConfig
     {
